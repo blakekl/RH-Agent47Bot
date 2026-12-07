@@ -10,11 +10,7 @@ const {
 } = require('discord.js');
 
 const client = new Client({
-  intents: [
-    GatewayIntentBits.Guilds,
-    GatewayIntentBits.GuildMessages,
-    GatewayIntentBits.MessageContent,
-  ],
+  intents: [GatewayIntentBits.Guilds],
 });
 
 const BOT_TOKEN = process.env.TOKEN || 'YOUR_BOT_TOKEN_HERE';
@@ -79,7 +75,6 @@ async function lockThreadIfNeeded(thread, reasonPrefix = 'Auto-archived') {
     reason: `${reasonPrefix} - auto archived. Locked thread.`,
   });
 
-  // Formatting readable thread link: <#THREAD_ID> turns into clickable #thread-name link
   const threadLink = `<#${thread.id}>`;
   await logMessage(
     `💼 Contract terminated. Post auto-locked due to inactivity. Target listing archived.\n` +
@@ -112,10 +107,9 @@ async function closeThreadIfNeeded(thread, reasonPrefix = 'Auto-locked') {
     reason: `${reasonPrefix} - tag(s) applied: ${matchedTags.join(', ')}`,
   });
 
-  // Formatting readable thread link: <#THREAD_ID> turns into clickable #thread-name link
   const threadLink = `<#${thread.id}>`;
   await logMessage(
-    `💼 Contract complete.This Thread is now locked and archived.\n` +
+    `💼 Contract complete. This Thread is now locked and archived.\n` +
       `**Thread:** ${threadLink} | **Name:** "${thread.name}" | **ID:** \`${thread.id}\` | **Tags:** ${matchedTags.join(', ')}`
   );
 
@@ -135,7 +129,6 @@ async function runCloseNowScan() {
         continue;
       }
 
-      // Fetch active threads across the guild, then filter for this specific forum
       console.log(
         `🔍 Fetching active threads in guild for forum: ${forumChannel.name}...`
       );
@@ -190,48 +183,6 @@ client.once(Events.ClientReady, async () => {
   }
 });
 
-async function runCloseNowScan() {
-  let closedCount = 0;
-
-  for (const forumId of FORUM_CHANNEL_IDS) {
-    try {
-      console.log(`🔍 Fetching forum channel: ${forumId}...`);
-      const forumChannel = await client.channels.fetch(forumId);
-
-      if (!forumChannel || forumChannel.type !== ChannelType.GuildForum) {
-        console.log(`⚠️ Channel ${forumId} is not a valid GuildForum channel.`);
-        continue;
-      }
-
-      // Fetch active threads across the guild, then filter for this specific forum
-      console.log(
-        `🔍 Fetching active threads in guild for forum: ${forumChannel.name}...`
-      );
-      const activeThreadsResponse =
-        await forumChannel.guild.channels.fetchActiveThreads();
-      const threads = activeThreadsResponse.threads.filter(
-        (t) => t.parentId === forumId && !t.archived && !t.locked
-      );
-
-      console.log(
-        `📌 Found ${threads.size} active thread(s) in "${forumChannel.name}". Processing...`
-      );
-
-      for (const [_, thread] of threads) {
-        const closed = await closeThreadIfNeeded(
-          thread,
-          'Manual sweep (/closenow)'
-        );
-        if (closed) closedCount++;
-      }
-    } catch (error) {
-      console.error(`❌ Error scanning forum ${forumId}:`, error);
-    }
-  }
-
-  return closedCount;
-}
-
 client.on(Events.InteractionCreate, async (interaction) => {
   if (!interaction.isChatInputCommand()) return;
 
@@ -252,7 +203,6 @@ client.on(Events.InteractionCreate, async (interaction) => {
     }
 
     try {
-      // Defer immediately so Discord knows the bot is working (3-second window limit)
       await interaction.deferReply({ ephemeral: true });
 
       const closedCount = await runCloseNowScan();
@@ -264,7 +214,6 @@ client.on(Events.InteractionCreate, async (interaction) => {
     } catch (error) {
       console.error('❌ Error handling /closenow command:', error);
 
-      // Fallback response if defer/edit fails
       if (interaction.deferred || interaction.replied) {
         await interaction
           .editReply({
@@ -280,20 +229,6 @@ client.on(Events.InteractionCreate, async (interaction) => {
           .catch(() => {});
       }
     }
-  }
-});
-
-// Fallback prefix command (!closenow)
-client.on(Events.MessageCreate, async (message) => {
-  if (
-    message.content.toLowerCase() === '!closenow' &&
-    message.member.permissions.has(PermissionsBitField.Flags.ManageThreads)
-  ) {
-    const replyMsg = await message.reply(
-      'Starting scan for open threads with target tags...'
-    );
-    const closedCount = await runCloseNowScan();
-    await replyMsg.edit(`Sweep complete. Closed **${closedCount}** thread(s).`);
   }
 });
 
@@ -345,24 +280,19 @@ client.on(Events.ThreadCreate, async (thread, newlyCreated) => {
           `in channel ${thread.parentId} (${userChannelThreadsCount}/${LIMITED_POST_LIMIT}). Scrubbing post.`
       );
 
-      // Attempt to DM the user before scrubbing
-      const member = await thread.guild.members
-        .fetch(thread.ownerId)
-        .catch(() => null);
-      if (member) {
-        try {
-          await member.send({
-            content: `💼 **Contract rejected.** You have reached your maximum active listings in <#${thread.parentId}>: (${LIMITED_POST_LIMIT}). Please close an existing listing before filing a new contract.`,
-          });
-          console.log(
-            `💼 [Agent47Bot] Rejection DM sent to user ${thread.ownerId}`
-          );
-        } catch (dmError) {
-          console.warn(
-            `[Agent47Bot] Could not DM user ${thread.ownerId} (DMs disabled or blocked):`,
-            dmError.message
-          );
-        }
+      // Attempt to DM the user before scrubbing (no privileged intents required)
+      try {
+        await client.users.send(thread.ownerId, {
+          content: `💼 **Contract rejected.** You have reached your maximum active listings in <#${thread.parentId}>: (${LIMITED_POST_LIMIT}). Please close an existing listing before filing a new contract.`,
+        });
+        console.log(
+          `💼 [Agent47Bot] Rejection DM sent to user ${thread.ownerId}`
+        );
+      } catch (dmError) {
+        console.warn(
+          `[Agent47Bot] Could not DM user ${thread.ownerId} (DMs disabled or blocked):`,
+          dmError.message
+        );
       }
 
       // Cleanly delete the thread
